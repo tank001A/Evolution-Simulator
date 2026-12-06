@@ -1,6 +1,10 @@
 import pygame
-
-from plant_data_handling.plant_data import load_species
+from properties.classes.worldbehavior.help_page import draw_help, HELP_PAGES
+from properties.classes.worldbehavior.world_drawing import draw_chart
+from properties.classes.worldbehavior.display_colours import (
+    OVERLAY_SETTINGS,
+    LAYER_COLOURS
+)
 from properties.classes.speciesbehavior.organisms.colonisers.rockcolonisers import (
     Moss,
     Lichen
@@ -14,35 +18,7 @@ from properties.classes.speciesbehavior.organisms.colonisers.watercolonisers imp
 from properties.classes.worldbehavior.class_world import World
 from properties.classes.worldbehavior.other.tiles.rock_tile import RockTile
 from properties.classes.worldbehavior.other.tiles.water_tile import WaterTile
-
-from properties.classes.worldbehavior.class_tile import Tile
-
-tile = Tile(0, 0)
-
-print("Initial environment:")
-print(tile.get_plant_environment())
-
-print("Initial indicators:")
-print(tile.get_plant_indicator_values())
-
-tile.add_water(50)
-tile.add_nutrients(30)
-tile.add_organic_matter(20)
-
-tile.update_light(40)
-tile.update_soil_ph(2.0)
-
-print("Updated environment:")
-print(tile.get_plant_environment())
-
-print("Updated indicators:")
-print(tile.get_plant_indicator_values())
-grassland_species = load_species("grassland")
-
-print("Number of species:", len(grassland_species))
-
-for species in list(grassland_species.values())[:5]:
-    print(species.name, species.moisture, species.growth_form)
+from plant_data_handling.plant_data import load_species
 
 
 
@@ -63,10 +39,10 @@ PANEL_WIDTH = SCREEN_WIDTH - MAP_WIDTH
 
 # drawing and simulation have separate timers so camera movement does not
 # require an environmental calculation on every frame
-# these rates target 500 simulation ticks and 45 display frames per second
+# these rates target 200 simulation ticks and 45 display frames per second
 SIMULATION_TICKS_PER_SECOND = 200
 TARGET_FPS = 45
-
+MAX_UPDATES_PER_FRAME = 20
 # fixed zoom choices make tile sizes predictable and keep selection simple
 ZOOM_LEVELS = [
     1,
@@ -100,8 +76,23 @@ CONTROL_LINES = [
     "Page Up/Down: Species",
     "Space: Pause",
     "F11: Fullscreen",
-    "Spacebar: Reset view"
+    "R: Reset view",
+    "0-5: Map overlays",
+    "C: Chart on/off",
+    "H: Help"
 ]
+
+# keys 1 to 5 choose a map overlay and 0 goes back to the normal view
+OVERLAY_KEYS = {
+    pygame.K_1: "soil",
+    pygame.K_2: "water",
+    pygame.K_3: "light",
+    pygame.K_4: "ph",
+    pygame.K_5: "diversity"
+}
+
+CHART_WIDTH = 300
+CHART_HEIGHT = 120
 
 
 screen = pygame.display.set_mode(
@@ -113,7 +104,8 @@ pygame.display.set_caption(SCREEN_TITLE)
 
 status_font = pygame.font.Font(None, 20)
 small_font = pygame.font.Font(None, 16)
-
+help_title_font = pygame.font.Font(None, 40)
+help_font = pygame.font.Font(None, 24)
 clock = pygame.time.Clock()
 
 simulation_timer = 0.0
@@ -129,7 +121,11 @@ zoom = START_ZOOM
 
 selected_position = None
 species_scroll = 0
-
+overlay = None
+show_chart = True
+show_help = False
+help_page = 0
+paused_before_help = False
 fullscreen = False
 running = True
 
@@ -510,9 +506,12 @@ def get_controls_top():
 
 def get_species_list_top(tile):
     # match the panel layout so scrolling and rendering use the same space
-    # heading and community text finish at y 67
     # information lines use 21 pixels each followed by the species heading
-    return 67 + len(get_tile_information(tile)) * 21 + 40
+    # heading, community and time text finish at y 89
+    # heading, community, time and climax text finish at y 111
+    return 111 + len(get_tile_information(tile)) * 21 + 40
+
+
 
 
 def get_species_page_size(tile):
@@ -553,14 +552,38 @@ def clamp_species_scroll():
 
 
 def draw_map():
+    viewport = get_map_viewport()
+
     world.draw_visible(
         screen,
         camera_x,
         camera_y,
         zoom,
-        get_map_viewport(),
-        selected_position
+        viewport,
+        selected_position,
+        overlay
     )
+
+    if overlay is not None:
+        label, minimum, maximum = OVERLAY_SETTINGS[overlay]
+
+        text = status_font.render(
+            f"View: {label} (dark = {minimum:g}, yellow = {maximum:g})",
+            True,
+            (255, 255, 255)
+        )
+
+        screen.blit(text, (viewport.x + 10, viewport.y + 10))
+
+    if show_chart:
+        chart_rect = pygame.Rect(
+            viewport.x + 10,
+            viewport.bottom - CHART_HEIGHT - 10,
+            CHART_WIDTH,
+            CHART_HEIGHT
+        )
+
+        draw_chart(screen, chart_rect, world.history, small_font)
 
 
 def draw_panel():
@@ -571,6 +594,7 @@ def draw_panel():
         (25, 25, 25),
         panel
     )
+
 
     # clip panel content above the controls so resizing cannot make text
     # from the two sections draw over one another
@@ -606,6 +630,25 @@ def draw_panel():
             True,
             (180, 255, 180)
         )
+        screen.blit(stage, (x, y))
+        y += 25
+
+        years = small_font.render(
+            f"Time: {world.get_years_elapsed():.1f} years",
+            True,
+            (180, 255, 180)
+        )
+        climax = small_font.render(
+            world.get_climax_summary(),
+            True,
+            (180, 255, 180)
+        )
+
+        screen.blit(climax, (x, y))
+        y += 22
+
+        screen.blit(years, (x, y))
+        y += 22
 
         screen.blit(stage, (x, y))
         y += 25
@@ -618,7 +661,7 @@ def draw_panel():
                 "P: Zoom in",
                 "O: Zoom out",
                 "WASD/Arrows: Pan",
-                "Spacebar: Reset view"
+                "R: Reset view"
             ]
 
             for line in lines:
@@ -674,11 +717,29 @@ def draw_panel():
         ]
 
         for species_name, biomass in visible_species:
+            population = tile.populations.get(species_name)
+
+            if population is None:
+                layer = 0
+                code = "-"
+            else:
+                layer = population.species.height_layer
+                code = population.species.csr_code
+
+            pygame.draw.rect(
+                screen,
+                LAYER_COLOURS[layer],
+                (x, y + 3, 9, 9)
+            )
+
             text_surface = small_font.render(
-                f"{species_name}: {biomass:.2f}",
+                f"{species_name[:18]} {code}: {biomass:.0f}",
                 True,
                 (210, 255, 210)
             )
+
+            screen.blit(text_surface, (x + 14, y))
+            y += SPECIES_ROW_HEIGHT
 
             screen.blit(text_surface, (x, y))
             y += SPECIES_ROW_HEIGHT
@@ -705,6 +766,8 @@ def draw_controls():
 
         y += 20
 
+    if show_help:
+        draw_help(screen, help_title_font, help_font, help_page)
 
 def toggle_fullscreen():
     global screen
@@ -726,6 +789,7 @@ def toggle_fullscreen():
 
     clamp_camera()
     clamp_species_scroll()
+
 
 
 def create_starting_organism(species_class):
@@ -776,6 +840,8 @@ world = World(
     tile_class=tile_class
 )
 
+world.set_species_pool(load_species(environment_type))
+
 create_starting_organism(species_class)
 world.update_statistics()
 world.update_community_stage()
@@ -811,18 +877,55 @@ while running:
                 change_zoom(-1)
 
         elif event.type == pygame.KEYDOWN:
-            if event.key == pygame.K_p:
+            if show_help:
+                # while the help is open only these keys do anything
+                if (
+                    event.key == pygame.K_h
+                    or event.key == pygame.K_F1
+                    or event.key == pygame.K_ESCAPE
+                ):
+                    show_help = False
+
+                    if not paused_before_help:
+                        world.continue_world()
+
+                elif event.key == pygame.K_RIGHT:
+                    help_page = min(len(HELP_PAGES) - 1, help_page + 1)
+
+                elif event.key == pygame.K_LEFT:
+                    help_page = max(0, help_page - 1)
+
+            elif event.key == pygame.K_h or event.key == pygame.K_F1:
+                show_help = True
+                help_page = 0
+                paused_before_help = world.paused
+                world.pause_world()
+
+            elif event.key == pygame.K_p:
+
                 change_zoom(1)
 
             elif event.key == pygame.K_o:
                 change_zoom(-1)
 
-            elif event.key == pygame.K_SPACE:
+
+            elif event.key == pygame.K_r:
+
                 reset_camera()
+
+            elif event.key in OVERLAY_KEYS:
+                overlay = OVERLAY_KEYS[event.key]
+
+            elif event.key == pygame.K_0:
+                overlay = None
+
+            elif event.key == pygame.K_c:
+                show_chart = not show_chart
 
             elif event.key == pygame.K_SPACE:
                 if world.paused:
                     world.continue_world()
+
                 else:
                     world.pause_world()
 
@@ -845,17 +948,25 @@ while running:
     delta_time = clock.tick(TARGET_FPS) / 1000.0
 
     # viewing controls remain usable while the simulation is paused
-    pan_camera(delta_time)
+    if not show_help:
+        pan_camera(delta_time)
 
     if not world.paused:
         simulation_timer += delta_time
+        updates_done = 0
 
-        # fixed steps make the model use the same tick size regardless of FPS
-        # retain leftover time instead of throwing it away each frame
-        # at high tick rates a large world may still struggle to keep up
-        while simulation_timer >= simulation_interval:
+        # stop after a set number of updates so a slow frame cannot freeze the program
+        while (
+                simulation_timer >= simulation_interval
+                and updates_done < MAX_UPDATES_PER_FRAME
+        ):
             world.update()
             simulation_timer -= simulation_interval
+            updates_done += 1
+
+        # throw away the backlog if the cap was hit
+        if updates_done == MAX_UPDATES_PER_FRAME:
+            simulation_timer = 0.0
 
     statistics_timer += delta_time
 

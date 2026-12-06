@@ -1,10 +1,16 @@
-
 import time
 import random
 
 import pygame
 
+from plant_data_handling.class_plant_population import PlantPopulation
 from properties.classes.worldbehavior.class_tile import Tile
+from properties.classes.worldbehavior.succession import (
+    ClimaxDetector,
+    SNAPSHOT_YEARS,
+    get_stage_name
+)
+from properties.classes.worldbehavior.world_drawing import draw_tile
 from properties.utility_functions import clamp
 
 
@@ -16,7 +22,8 @@ class World:
         grid_width,
         simulation_time=0,
         environment_type="rock",
-        tile_class=Tile
+        tile_class=Tile,
+        random_seed=None
     ):
         if environment_type not in ("rock", "water"):
             raise ValueError(
@@ -27,6 +34,9 @@ class World:
             raise ValueError(
                 "Grid dimensions must be positive."
             )
+
+        if random_seed is not None:
+            random.seed(random_seed)
 
         self.name = name
         self.grid_height = grid_height
@@ -68,14 +78,18 @@ class World:
         self.statistics_changed = True
 
         # Global weather conditions.
-        self.cloud_cover = 40.0
+        # Weather drifts back towards these averages so rain actually happens.
+        self.average_cloud_cover = 70.0
+        self.average_temperature = 18.0
+        self.weather_pull = 0.1
+
+        self.cloud_cover = 70.0
         self.temperature = 18.0
 
         self.rainfall_amount = 0.0
         self.evaporation_amount = 0.5
 
-        # Weather changes every ten simulation ticks.
-        self.weather_update_interval = 3600
+        self.weather_update_interval = 10
 
         self.cloud_cover_change = 5.0
         self.temperature_change = 1.0
@@ -85,6 +99,7 @@ class World:
         self.weathering_rate = 0.02
 
         self.water_nutrient_input = 0.05
+        self.rock_nutrient_input = 0.02
 
         # Salt model settings.
         self.salt_washout_rate = 0.05
@@ -92,6 +107,20 @@ class World:
 
         # Soil acidity model settings.
         self.soil_ph_change_rate = 0.001
+
+        # Water drains out of rock tiles so they do not stay soaked forever.
+        self.drainage_rate = 0.012
+
+        # Dead plants build up on pond bottoms and make them shallower.
+        self.sediment_rate = 0.02
+
+        # Plant arrival settings.
+        self.species_pool = []
+        self.seed_attempts_per_tick = 3
+        self.max_populations_per_tile = 8
+
+        # Work out rainfall and evaporation from the starting weather.
+        self.calculate_weather_effects()
 
         # Initialise light using the starting cloud cover.
         for row in self.grid:
@@ -102,13 +131,25 @@ class World:
         self.cached_average_water = 0.0
         self.cached_average_soil = 0.0
 
+        # History of biomass by layer for the chart.
+        self.history = []
+        self.history_length = 600
+
         # Community development.
         self.community_stage = "Uncolonised"
-        self.stable_community_ticks = 0
-        self.stability_ticks_required = 200 #change this
+        self.climax_detector = ClimaxDetector()
+        self.stage_update_interval = 100
+        self.snapshot_interval = SNAPSHOT_YEARS * 365
 
     def get_elapsed_time(self):
         return time.perf_counter() - self.start_time
+
+    def get_years_elapsed(self):
+        # 1 tick = 1 day
+        return self.simulation_time / 365
+
+    def set_species_pool(self, species_dictionary):
+        self.species_pool = list(species_dictionary.values())
 
     def update(self):
         if self.paused:
@@ -127,7 +168,9 @@ class World:
         # Apply the current weather to every tile.
         self.apply_rainfall()
         self.apply_evaporation()
+        self.apply_drainage()
 
+        self.attempt_plant_arrival()
         self.update_organisms()
 
         if (
@@ -137,36 +180,16 @@ class World:
         ):
             self.update_environment()
 
-        self.update_community_stage()
+        if self.simulation_time % self.stage_update_interval == 0:
+            self.update_community_stage()
+
+        if self.simulation_time % self.snapshot_interval == 0:
+            self.climax_detector.take_snapshot(self)
 
         self.statistics_changed = True
         self.display_changed = True
 
-    def update_weather(self):
-        # Change cloud cover gradually.
-        cloud_change = random.uniform(
-            -self.cloud_cover_change,
-            self.cloud_cover_change
-        )
-
-        self.cloud_cover = clamp(
-            self.cloud_cover + cloud_change,
-            0.0,
-            100.0
-        )
-
-        # Change temperature gradually.
-        temperature_change = random.uniform(
-            -self.temperature_change,
-            self.temperature_change
-        )
-
-        self.temperature = clamp(
-            self.temperature + temperature_change,
-            -5.0,
-            40.0
-        )
-
+    def calculate_weather_effects(self):
         # Estimate rainfall using cloud cover.
         self.rainfall_amount = max(
             0.0,
@@ -179,6 +202,43 @@ class World:
             0.05,
             1.0
         )
+
+    def update_weather(self):
+        # Cloud cover is pulled back towards the average.
+        pull = (
+            (self.average_cloud_cover - self.cloud_cover)
+            * self.weather_pull
+        )
+
+        cloud_change = random.uniform(
+            -self.cloud_cover_change,
+            self.cloud_cover_change
+        )
+
+        self.cloud_cover = clamp(
+            self.cloud_cover + pull + cloud_change,
+            0.0,
+            100.0
+        )
+
+        # Temperature is pulled back towards its average too.
+        temperature_pull = (
+            (self.average_temperature - self.temperature)
+            * self.weather_pull
+        )
+
+        temperature_change = random.uniform(
+            -self.temperature_change,
+            self.temperature_change
+        )
+
+        self.temperature = clamp(
+            self.temperature + temperature_pull + temperature_change,
+            -5.0,
+            40.0
+        )
+
+        self.calculate_weather_effects()
 
         # All tiles experience the same light conditions.
         for row in self.grid:
@@ -213,12 +273,92 @@ class World:
                         * self.salt_concentration_rate
                     )
 
+    def apply_drainage(self):
+        if self.environment_type != "rock":
+            return
+
+        for row in self.grid:
+            for tile in row:
+                tile.remove_water(
+                    tile.water_content * self.drainage_rate
+                )
+
+    def attempt_plant_arrival(self):
+        if len(self.species_pool) == 0:
+            return
+
+        for attempt in range(self.seed_attempts_per_tick):
+            species = random.choice(self.species_pool)
+            row = random.randrange(self.grid_height)
+            column = random.randrange(self.grid_width)
+
+            self.try_seed(species, self.grid[row][column], 2.0)
+
+    def try_seed(self, species, tile, density):
+        if species.name in tile.populations:
+            return False
+
+        if not species.can_establish_on(tile):
+            return False
+
+        # the better the tile suits the species the more likely a seed takes
+        suitability = species.get_suitability(tile)
+
+        if random.random() > suitability:
+            return False
+
+        # a full tile can only be entered by a species that suits it better
+        # than the weakest population already there
+        if len(tile.populations) >= self.max_populations_per_tile:
+            weakest = None
+
+            for other in tile.populations.values():
+                if weakest is None or other.suitability < weakest.suitability:
+                    weakest = other
+
+            if suitability <= weakest.suitability:
+                return False
+
+            weakest.die()
+            weakest.record_biomass(tile)
+
+        population = PlantPopulation(
+            species,
+            (tile.row, tile.column),
+            density
+        )
+
+        tile.populations[species.name] = population
+        self.add_organism(population)
+        population.record_biomass(tile)
+
+        return True
+
     def update_environment(self):
         for row in self.grid:
             for tile in row:
                 if self.environment_type == "water":
-                    # Keep the aquatic environment permanently flooded.
-                    tile.water_content = 100.0
+                    # dead plants sink and turn into sediment
+                    sediment = tile.organic_matter * self.sediment_rate
+
+                    tile.organic_matter = clamp(
+                        tile.organic_matter - sediment,
+                        0.0,
+                        100.0
+                    )
+
+                    tile.soil_depth = clamp(
+                        tile.soil_depth + sediment,
+                        0.0,
+                        100.0
+                    )
+
+                    # more sediment means shallower water
+                    tile.water_content = clamp(
+                        100.0 - tile.soil_depth,
+                        0.0,
+                        100.0
+                    )
 
                     tile.add_nutrients(
                         self.water_nutrient_input
@@ -228,6 +368,12 @@ class World:
                     # Update the rocky environment.
                     tile.weather(
                         self.weathering_rate
+                    )
+
+                    # Weathering releases nutrients from the rock.
+                    tile.add_nutrients(
+                        self.rock_nutrient_input
+                        * tile.weathering_factor
                     )
 
                     tile.develop_soil()
@@ -314,66 +460,10 @@ class World:
         ]
 
     def update_community_stage(self):
-        living = [
-            organism
-            for organism in self.all_organisms
-            if (
-                organism.alive
-                and getattr(organism, "density", 0) > 0
-            )
-        ]
+        self.community_stage = get_stage_name(self)
 
-        if not living:
-            self.community_stage = "Uncolonised"
-            self.stable_community_ticks = 0
-            return
-
-        occupied_positions = {
-            organism.organism_position
-            for organism in living
-        }
-
-        total_tiles = (
-            self.grid_height * self.grid_width
-        )
-
-        coverage = (
-            len(occupied_positions) / total_tiles
-        )
-
-        total_density = sum(
-            organism.density
-            for organism in living
-        )
-
-        total_capacity = sum(
-            organism.carrying_capacity
-            for organism in living
-        )
-
-        if total_capacity > 0:
-            population_fill = (
-                total_density / total_capacity
-            )
-        else:
-            population_fill = 0.0
-
-        if coverage >= 0.9 and population_fill >= 0.8:
-            self.stable_community_ticks += 1
-        else:
-            self.stable_community_ticks = 0
-
-        if (
-            self.stable_community_ticks
-            >= self.stability_ticks_required
-        ):
-            self.community_stage = "Stable community"
-
-        elif coverage >= 0.9:
-            self.community_stage = "Establishing community"
-
-        else:
-            self.community_stage = "Colonising"
+    def get_climax_summary(self):
+        return self.climax_detector.get_summary()
 
     def update_statistics(self):
         total_water = 0.0
@@ -394,6 +484,21 @@ class World:
             self.cached_average_soil = (
                 total_soil / tile_count
             )
+
+        if not self.paused:
+            layer_totals = [0.0, 0.0, 0.0, 0.0, 0.0]
+
+            for row in self.grid:
+                for tile in row:
+                    tile_totals = tile.get_layer_biomass()
+
+                    for layer in range(5):
+                        layer_totals[layer] += tile_totals[layer]
+
+            self.history.append((self.get_years_elapsed(), layer_totals))
+
+            if len(self.history) > self.history_length:
+                self.history.pop(0)
 
         self.statistics_changed = False
 
@@ -462,10 +567,14 @@ class World:
         camera_y,
         zoom,
         viewport_rect,
-        selected_position=None
+        selected_position=None,
+        overlay=None
     ):
         previous_clip = surface.get_clip()
         surface.set_clip(viewport_rect)
+
+        # tile pictures are only checked for changes when this number changes
+        refresh_stamp = self.simulation_time // 100
 
         try:
             surface.fill(
@@ -507,10 +616,13 @@ class World:
                         zoom + 1
                     )
 
-                    pygame.draw.rect(
+                    draw_tile(
                         surface,
-                        tile.get_colour(),
-                        tile_rect
+                        tile,
+                        tile_rect,
+                        zoom,
+                        overlay,
+                        refresh_stamp
                     )
 
                     if selected_position == (row, column):

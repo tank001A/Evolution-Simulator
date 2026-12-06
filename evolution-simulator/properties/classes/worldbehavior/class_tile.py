@@ -1,3 +1,7 @@
+import math
+
+# how strongly taller plants block light (assumed value)
+SHADE_STRENGTH = 1.0
 
 from properties.rock_properties import ROCK_PROPERTIES
 from properties.utility_functions import clamp
@@ -32,9 +36,12 @@ class Tile:
         self.lithology = None
         self.ucs_mpa = None
         self.weathering_factor = None
+        self.ph_buffering = None
 
-        # Stores the total biomass of each species on this tile.
+        #Stores the total biomass of each species on this tile.
         self.species_biomass = {}
+        #the plant populations living on this tile, stored by species name
+        self.populations = {}
 
         self.set_lithology(lithology)
 
@@ -54,14 +61,18 @@ class Tile:
             ROCK_PROPERTIES[lithology]["weathering_factor"]
         )
 
+        self.ph_buffering = (
+            ROCK_PROPERTIES[lithology]["ph_buffering"]
+        )
+
     def update_light(self, cloud_cover):
         if not 0.0 <= cloud_cover <= 100.0:
             raise ValueError(
                 "Cloud cover must be between 0 and 100."
             )
 
-        # More cloud cover means less available light.
-        self.light_level = 100.0 - cloud_cover
+        # clouds can block at most half of the light
+        self.light_level = 100.0 - cloud_cover * 0.5
 
     def add_salt(self, amount):
         if amount < 0:
@@ -118,9 +129,9 @@ class Tile:
 
         # Weathering of minerals provides some buffering.
         mineral_buffering = (
-            self.weathering_factor
-            * ph_change_rate
-            * 0.25
+                self.ph_buffering
+                * ph_change_rate
+                * 0.25
         )
 
         ph_change = (
@@ -236,6 +247,32 @@ class Tile:
 
         return indicators
 
+    def get_light_fraction(self, layer):
+        # share of the light that reaches a given height layer
+        shade = 0.0
+
+        for population in self.populations.values():
+            if population.alive and population.species.height_layer > layer:
+                cover = population.density / population.carrying_capacity
+                shade += cover * (0.5 + population.species.c)
+
+        return math.exp(-SHADE_STRENGTH * shade)
+
+    def get_plant_indicators(self, layer):
+        indicators = self.get_plant_indicator_values()
+
+        light_here = self.light_level * self.get_light_fraction(layer)
+
+        indicators["light"] = self.convert_to_indicator(
+            light_here,
+            0.0,
+            100.0,
+            1.0,
+            9.0
+        )
+
+        return indicators
+
     def add_species_biomass(
         self,
         species_name,
@@ -295,6 +332,19 @@ class Tile:
         return sum(
             self.species_biomass.values()
         )
+    def get_layer_biomass(self):
+        # biomass in each height layer, layer 0 is the pioneers
+        totals = [0.0, 0.0, 0.0, 0.0, 0.0]
+
+        for name, biomass in self.species_biomass.items():
+            population = self.populations.get(name)
+
+            if population is None:
+                totals[0] += biomass
+            else:
+                totals[population.species.height_layer] += biomass
+
+        return totals
 
     def add_water(self, amount):
         if amount < 0:

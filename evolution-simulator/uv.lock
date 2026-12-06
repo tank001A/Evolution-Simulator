@@ -8,6 +8,15 @@ resolution-markers = [
 ]
 
 [[package]]
+name = "atpublic"
+version = "9.0.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/08/3f/23b2643edfae61210baee60eec95873a4ad4fc6a7c096a725f240a0bf4db/atpublic-9.0.0.tar.gz", hash = "sha256:61ea62d8445d2aaa83b6dffaa3d90f99fcec10e16683ee9b13792cdcdafa0966", size = 27443, upload-time = "2026-10-13T01:49:05.987Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/34/d1/875c831006b60a9b93d8d5aba734fde33402d9136785d824fa0ba8765731/atpublic-9.0.0-py3-none-any.whl", hash = "sha256:449c3c4f0c74df79749d6fe225ba55e2a2fce34b303f0329211e4d6989ed6f6e", size = 11111, upload-time = "2026-10-13T01:49:05.07Z" },
+]
+
+[[package]]
 name = "contourpy"
 version = "1.4.0"
 source = { registry = "https://pypi.org/simple" }
@@ -93,6 +102,7 @@ dependencies = [
     { name = "pandas" },
     { name = "pandas-stubs" },
     { name = "pygame-ce" },
+    { name = "world" },
 ]
 
 [package.metadata]
@@ -103,6 +113,7 @@ requires-dist = [
     { name = "pandas", specifier = ">=3.1.0" },
     { name = "pandas-stubs", specifier = "~=3.1.0" },
     { name = "pygame-ce", specifier = ">=2.5.8" },
+    { name = "world", specifier = ">=5.2.1" },
 ]
 
 [[package]]
@@ -505,4 +516,16 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/7a/29/6a1391d31cd00ff9e927215a224a880e1e84e826b64ba80a499e51c074d8/tzdata-2026.6.tar.gz", hash = "sha256:85d2cd9c09f81f0bb29db27759fc83af4f1e620efb814f8c5bf8b4cc4feece6d", size = 201017, upload-time = "2026-10-28T09:57:09.137Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/0a/66/9a06c2227fedfd4919f0eaaa8b94377d9730882a7e4f95823c9a331ab5e1/tzdata-2026.6-py2.py3-none-any.whl", hash = "sha256:0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec", size = 348210, upload-time = "2026-10-28T09:57:07.276Z" },
+]
+
+[[package]]
+name = "world"
+version = "5.2.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "atpublic" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/20/35/c0ae907af59800247f9b46ae35f1779afa99e3037341b2277bb2ae3e93b7/world-5.2.1.tar.gz", hash = "sha256:635e9890f2a4a72c1417ee002184feb8254303c7c3b4ab6d1fb168bd7e750cc7", size = 20804, upload-time = "2025-09-11T05:47:20.676Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/57/70/374b2916138e7fc34fec89be48ba74787900900c42271b1203b061c89db0/world-5.2.1-py3-none-any.whl", hash = "sha256:4863376e045d4ba0baf5f3798963a99b9ebfd1eb85a5a8f04f5ea59f5e80edb2", size = 12625, upload-time = "2025-09-11T05:47:19.88Z" },
 ]
