@@ -93,6 +93,7 @@ HELP_PAGES = [
             "Scroll the plant list: Page Up and Page Down",
             "Map views: 1 soil depth, 2 water, 3 light, 4 acidity (pH), 5 number of species, 0 back to normal",
             "Show or hide the chart: C",
+            "Save the world to a file: F5, load it back: F9",
             "Open or close this help: H"
         ]
     )

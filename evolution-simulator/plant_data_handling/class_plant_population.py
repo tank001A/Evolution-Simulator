@@ -1,5 +1,5 @@
 import random
-
+from properties.classes.worldbehavior.dispersal import choose_landing_tile
 from properties.classes.Organisms import Organism
 
 # these are assumed simulation values, not measured data
@@ -72,18 +72,17 @@ class PlantPopulation(Organism):
         if self.density < 0.5 * self.carrying_capacity:
             return
 
-        distance = self.species.spread_distance
-        row, column = self.organism_position
+        start_tile = world.get_tile_at(
+            self.organism_position[0],
+            self.organism_position[1]
+        )
 
-        target_row = row + random.randint(-distance, distance)
-        target_column = column + random.randint(-distance, distance)
+        target = choose_landing_tile(world, self.species, start_tile)
 
-        target_tile = world.get_tile_at(target_row, target_column)
-
-        if target_tile is None:
+        if target is None:
             return
 
-        if world.try_seed(self.species, target_tile, 1.0):
+        if world.try_seed(self.species, target, 1.0):
             self.density -= 1.0
 
     def update(self, tile, world):
